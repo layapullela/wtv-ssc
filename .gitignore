@@ -3,3 +3,6 @@
 *.sbatch
 **smoke_test.py**
 *results*
+*.pdf 
+archived_wtv_ssc/
+data/surv_dataset/

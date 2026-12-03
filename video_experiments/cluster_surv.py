@@ -12,7 +12,8 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import SEED, N_FRAMES_HI, N_FRAMES_LO, apply_noise, reproduce  # noqa: E402
+from common import (SEED, N_FRAMES_HI, N_FRAMES_LO, apply_noise,  # noqa: E402
+                    mean_std_pvalues, reproduce)
 
 DATA_DIR = HERE.parent / "data"
 SURVEILLANCE_ROOTS = (DATA_DIR / "surv_dataset" / "P1E",
@@ -130,8 +131,9 @@ def fold_test_matrices(loaded, k, sigma, fold):
 def main():
     print("loading all 24 sequences...", flush=True)
     loaded = load_all_sequences()
-    reproduce(HYPERPARAMS_CSV,
-              lambda k, sigma, fold: fold_test_matrices(loaded, k, sigma, fold))
+    results = reproduce(HYPERPARAMS_CSV,
+                        lambda k, sigma, fold: fold_test_matrices(loaded, k, sigma, fold))
+    mean_std_pvalues(results)
 
 
 if __name__ == "__main__":

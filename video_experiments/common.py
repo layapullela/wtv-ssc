@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import csv
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from scipy.stats import ttest_ind
 
 SEED = 0                  # every RNG here derives from this
 N_FRAMES_LO = 50           # frames per cluster sampled uniformly from LO to HI
@@ -83,6 +85,11 @@ def run_wtv_ssc(Y, k, lambda_1, lambda_2_row_ref, block_size, max_iter):
 
 def run_row(row, test_mats):
     """Mean test ARI for one hyperparameters.csv row's method + hyperparams."""
+    return float(np.mean(run_row_aris(row, test_mats)))
+
+
+def run_row_aris(row, test_mats):
+    """Per-test-matrix ARIs (in test_mats order) for one hyperparameters.csv row."""
     method, k, max_iter = row["method"], int(row["k"]), int(row["max_iter"])
     aris = []
     for Y, labels in test_mats:
@@ -98,27 +105,62 @@ def run_row(row, test_mats):
         else:
             raise ValueError(f"unknown method: {method!r}")
         aris.append(adjusted_rand_score(labels, pred))
-    return float(np.mean(aris))
+    return aris
+
+
+def read_hyperparams(csv_path):
+    """Rows of a hyperparameters csv, with the column-alignment padding
+    (spaces around cells, as in hyperparameters_surv.csv) stripped."""
+    with open(csv_path, newline="") as f:
+        return [{k.strip(): (v or "").strip() for k, v in row.items() if k}
+                for row in csv.DictReader(f, skipinitialspace=True)]
 
 
 # reproduce from searched hyperparameters
 def reproduce(csv_path, test_matrices_fn):
-    """test_matrices_fn(k, sigma, fold) -> list of (Y, labels) test matrices."""
-    with open(csv_path, newline="") as f:
-        rows = list(csv.DictReader(f))
+    """test_matrices_fn(k, sigma, fold) -> list of (Y, labels) test matrices.
+
+    Returns one dict per csv row, with the per-test-matrix ARIs under
+    "test_aris" and their mean under "reproduced_test_ari".
+    """
+    rows = read_hyperparams(csv_path)
 
     cache = {}
     print(f"{'method':10} {'k':>2} {'sigma':>5} {'fold':>4}  "
-          f"{'reproduced':>10} {'recorded':>10}  diff")
+          f"{'reproduced':>10} {'recorded':>10}  diff", flush=True)
     results = []
     for row in rows:
         k, sigma, fold = int(row["k"]), float(row["sigma"]), int(row["fold"])
         key = (k, sigma, fold)
         if key not in cache:
             cache[key] = test_matrices_fn(k, sigma, fold)
-        reproduced = run_row(row, cache[key])
+        aris = run_row_aris(row, cache[key])
+        reproduced = float(np.mean(aris))
         recorded = float(row["test_ari"])
         print(f"{row['method']:10} {k:>2} {sigma:>5} {fold:>4}  "
-              f"{reproduced:>10.4f} {recorded:>10.4f}  {reproduced - recorded:+.4f}")
-        results.append({**row, "reproduced_test_ari": reproduced})
+              f"{reproduced:>10.4f} {recorded:>10.4f}  {reproduced - recorded:+.4f}",
+              flush=True)
+        results.append({**row, "test_aris": aris, "reproduced_test_ari": reproduced})
     return results
+
+
+# std and difference-of-means p-values, per (k, sigma)
+def mean_std_pvalues(results, ours="WTV-SSC"):
+    """Pool each method's per-matrix test ARIs over folds per (k, sigma) and
+    print mean, std (ddof=1, across test matrices) and the two-sided Welch
+    t-test p-value (difference of means, unequal variances) of `ours` vs each
+    other method."""
+    pooled = defaultdict(lambda: defaultdict(list))
+    for r in results:
+        pooled[(int(r["k"]), float(r["sigma"]))][r["method"]].extend(r["test_aris"])
+
+    print(f"\n{'method':10} {'k':>2} {'sigma':>5} {'n':>3}  "
+          f"{'mean':>6} {'std':>6}  p (Welch t vs {ours})", flush=True)
+    for (k, sigma), cell in sorted(pooled.items()):
+        for method, aris in cell.items():
+            p = ("" if method == ours else
+                 f"{ttest_ind(cell[ours], aris, equal_var=False).pvalue:.2g}")
+            print(f"{method:10} {k:>2} {sigma:>5} {len(aris):>3}  "
+                  f"{np.mean(aris):>6.3f} {np.std(aris, ddof=1):>6.3f}  {p}",
+                  flush=True)
+
