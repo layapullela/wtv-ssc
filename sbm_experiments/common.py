@@ -9,11 +9,14 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "solvers"))
+from bdosc import bd_qosc                                          # noqa: E402
+from dpcuts import cluster_from_C                                  # noqa: E402
 from osc import cluster_from_Z, osc_exact                          # noqa: E402
 from tkss import tkss_cluster                                      # noqa: E402
 from wtv_ssc import sliding_block_diff_matrix, ssc_admm_sparse_block_tv  # noqa: E402
 
 SEED = 0   # TKSS's random_state
+BDOSC_GAMMA_1, BDOSC_P = 0.01, 1.1
 
 
 # ari metric (same implementation as video_experiments/common.py, so this
@@ -78,30 +81,54 @@ def run_wtv_ssc(Y, k, lambda_1, lambda_2_row_ref, block_size, max_iter):
     return cluster_from_Z(Z, k=k)
 
 
+def run_bdosc(Y, k, lambda_1, lambda_2, max_iter):
+    """BD-OSC; lambda_1/lambda_2 tuned, gamma_1 and p fixed."""
+    Z, _, _ = bd_qosc(Y, k, lambda_1, lambda_2, BDOSC_GAMMA_1, BDOSC_P,
+                      max_iter=int(max_iter), diagconstraint=True)
+    return cluster_from_Z(Z, k=k)
+
+
+def run_dpncut(Y, k):
+    """DP-NCut directly on the Gram matrix Y^T Y (no hyperparameters)."""
+    return cluster_from_C(Y.T @ Y, k=k)
+
+
 def run_row(row, test_mats):
     """Mean test ARI for one hyperparameters_sbm.csv row's method + hyperparams."""
-    method, k, max_iter = row["method"], int(row["k"]), int(row["max_iter"])
+    method, k = row["method"], int(row["k"])
     aris = []
     for Y, labels in test_mats:
         if method == "OSC":
             pred = run_osc(Y, k, float(row["lambda_1"]), float(row["lambda_2"]),
-                            max_iter)
+                            row["max_iter"])
         elif method == "TKSS":
             pred = run_tkss(Y, k, int(row["d"]), float(row["lam"]), int(row["s"]))
         elif method == "WTV-SSC":
             pred = run_wtv_ssc(Y, k, float(row["lambda_1"]),
                                 float(row["lambda_2_row_ref"]),
-                                int(row["block_size"]), max_iter)
+                                int(row["block_size"]), row["max_iter"])
+        elif method == "BD-OSC":
+            pred = run_bdosc(Y, k, float(row["lambda_1"]), float(row["lambda_2"]),
+                             row["max_iter"])
+        elif method == "DP-NCut":
+            pred = run_dpncut(Y, k)
         else:
             raise ValueError(f"unknown method: {method!r}")
         aris.append(adjusted_rand_score(labels, pred))
     return float(np.mean(aris))
 
 
+def read_hyperparams(csv_path):
+    """Rows of hyperparameters_sbm.csv with the column-alignment padding
+    (spaces around cells) stripped."""
+    with open(csv_path, newline="") as f:
+        return [{k.strip(): (v or "").strip() for k, v in row.items() if k}
+                for row in csv.DictReader(f, skipinitialspace=True)]
+
+
 def reproduce(csv_path, test_matrices_fn):
     """test_matrices_fn(walk_std) -> list of (Y, labels) test matrices."""
-    with open(csv_path, newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = read_hyperparams(csv_path)
 
     cache = {}
     by_panel = defaultdict(list)
