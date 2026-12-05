@@ -39,6 +39,19 @@ def norm_l1l2(x):
 
 def proj_kappa(Z0, S, k):
 
+    # NOTE (important): In the BD-OSC paper, project kappa is another ADMM procedure 
+    # this is very expensive because step (5) of Alg 2 in their source [28] requires an eigendecomp
+    # at every step. In the implementation file however, they import NCuts package, and this is the
+    # only place that it would be used...
+    # the BD-OSC paper said that one "can" use Alg 2 of [28] but didn't specify if its what they used either...
+    # and moreover, this function is broken/link missing in BD-OSC github code.
+
+    # Ultimately, proj_kappa approximates Pi_K: the k-block-diagonal matrix closest to Z.
+    # NCut: bottom-k eigenvectors of the normalized Laplacian of |Z|, rounded to a hard
+    # partition; off-block entries are zeroed, within-block entries kept as-is.
+    # [28] Alg. 2 instead runs ADMM, zeroing the bottom-k singular values of the
+    # unnormalized L_W, shrinking cross-block entries toward 0 without hard rounding.
+
     # NOTE: assign_labels='discretize' uses yi-shi spectral discretization procedure, 
     # which is python equivalent to NcutDiscrete in Ncut from matlab. Close enough 
     # but the eigensolver, numerical implementation might be slightly different.
