@@ -1,5 +1,5 @@
 """Shared helpers for cluster_ballet.py / cluster_surv.py: noise, ARI, and
-the three solvers calling conventions
+the solvers calling conventions
 """
 from __future__ import annotations
 
@@ -14,8 +14,11 @@ from scipy.stats import ttest_ind
 SEED = 0                  # every RNG here derives from this
 N_FRAMES_LO = 50           # frames per cluster sampled uniformly from LO to HI
 N_FRAMES_HI = 100
+BDOSC_GAMMA_1, BDOSC_P = 0.01, 1.1   # fixed, as in sbm_experiments
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "solvers"))
+from bdosc import bd_qosc                                          # noqa: E402
+from dpcuts import cluster_from_C                                  # noqa: E402
 from osc import cluster_from_Z, osc_exact                          # noqa: E402
 from tkss import tkss_cluster                                      # noqa: E402
 from wtv_ssc import sliding_block_diff_matrix, ssc_admm_sparse_block_tv  # noqa: E402
@@ -83,6 +86,17 @@ def run_wtv_ssc(Y, k, lambda_1, lambda_2_row_ref, block_size, max_iter):
     return cluster_from_Z(Z, k=k)
 
 
+def run_bdosc(Y, k, lambda_1, lambda_2, max_iter):
+    Z, _, _ = bd_qosc(Y, k, lambda_1, lambda_2, BDOSC_GAMMA_1, BDOSC_P,
+                      max_iter=int(max_iter), diagconstraint=True)
+    return cluster_from_Z(Z, k=k)
+
+
+def run_dpncut(Y, k):
+    """DP-NCut directly on the Gram matrix Y^T Y (no hyperparameters)."""
+    return cluster_from_C(Y.T @ Y, k=k)
+
+
 def run_row(row, test_mats):
     """Mean test ARI for one hyperparameters.csv row's method + hyperparams."""
     return float(np.mean(run_row_aris(row, test_mats)))
@@ -90,18 +104,23 @@ def run_row(row, test_mats):
 
 def run_row_aris(row, test_mats):
     """Per-test-matrix ARIs (in test_mats order) for one hyperparameters.csv row."""
-    method, k, max_iter = row["method"], int(row["k"]), int(row["max_iter"])
+    method, k = row["method"], int(row["k"])
     aris = []
     for Y, labels in test_mats:
         if method == "OSC":
             pred = run_osc(Y, k, float(row["lambda_1"]), float(row["lambda_2"]),
-                            max_iter)
+                            row["max_iter"])
         elif method == "TKSS":
             pred = run_tkss(Y, k, int(row["d"]), float(row["lam"]), int(row["s"]))
         elif method == "WTV-SSC":
             pred = run_wtv_ssc(Y, k, float(row["lambda_1"]),
                                 float(row["lambda_2_row_ref"]),
-                                int(row["block_size"]), max_iter)
+                                int(row["block_size"]), row["max_iter"])
+        elif method == "BD-OSC":
+            pred = run_bdosc(Y, k, float(row["lambda_1"]), float(row["lambda_2"]),
+                             row["max_iter"])
+        elif method == "DP-NCut":
+            pred = run_dpncut(Y, k)
         else:
             raise ValueError(f"unknown method: {method!r}")
         aris.append(adjusted_rand_score(labels, pred))
